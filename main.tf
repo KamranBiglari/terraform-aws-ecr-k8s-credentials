@@ -407,4 +407,12 @@ resource "kubernetes_job_v1" "ecr_credential_bootstrap" {
 
   # Jobs are immutable; let Terraform replace it when the script/config changes.
   wait_for_completion = var.bootstrap_job_wait_for_completion
+
+  # The provider waits only 1 minute for a Job by default, and this one routinely
+  # takes 55-60s (it pulls the updater image and refreshes every namespace), so
+  # applies failed with "not in complete state" even though the Job succeeded.
+  timeouts {
+    create = var.bootstrap_job_timeout
+    update = var.bootstrap_job_timeout
+  }
 }

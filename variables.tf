@@ -169,6 +169,12 @@ variable "bootstrap_job_wait_for_completion" {
   default     = false
 }
 
+variable "bootstrap_job_timeout" {
+  description = "How long Terraform waits for the bootstrap Job to complete (when bootstrap_job_wait_for_completion is true)"
+  type        = string
+  default     = "5m"
+}
+
 variable "bootstrap_job_ttl_seconds" {
   description = "TTL in seconds after which the finished bootstrap Job is automatically cleaned up"
   type        = number
