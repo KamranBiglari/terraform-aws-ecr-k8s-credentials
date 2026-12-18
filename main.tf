@@ -29,21 +29,31 @@ resource "aws_iam_user_policy" "ecr_k8s_policy" {
   )
   user = aws_iam_user.ecr_k8s_user[0].name
 
-  policy = jsonencode({
+  # Without ecr_repository_arns: every repository in the account. With it: a token
+  # (GetAuthorizationToken takes no resource) and pulls from those repositories only.
+  policy = length(var.ecr_repository_arns) == 0 ? jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
-        Effect = "Allow"
-        Action = [
-          "ecr:GetAuthorizationToken",
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:GetDownloadUrlForLayer",
-          "ecr:BatchGetImage",
-          "ecr:DescribeRepositories",
-          "ecr:DescribeImages",
-          "ecr:ListImages"
-        ]
+        Effect   = "Allow"
+        Action   = concat(["ecr:GetAuthorizationToken"], local.ecr_pull_actions)
         Resource = "*"
+      }
+    ]
+    }) : jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "GetAuthorizationToken"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Sid      = "PullListedRepositories"
+        Effect   = "Allow"
+        Action   = local.ecr_pull_actions
+        Resource = var.ecr_repository_arns
       }
     ]
   })
@@ -56,7 +66,7 @@ resource "aws_iam_access_key" "ecr_k8s_key" {
 
 # Create a namespace for the ECR credential refresh job
 resource "kubernetes_namespace_v1" "ecr_updater" {
-  count = var.create_kubernetes_resources ? 1 : 0
+  count = var.create_kubernetes_resources && var.create_namespace ? 1 : 0
 
   metadata {
     name = var.kubernetes_namespace
@@ -72,7 +82,7 @@ resource "kubernetes_secret_v1" "aws_credentials" {
 
   metadata {
     name      = "${var.prefix}-aws-credentials"
-    namespace = kubernetes_namespace_v1.ecr_updater[0].metadata[0].name
+    namespace = local.namespace
   }
 
   data = {
@@ -91,13 +101,20 @@ resource "kubernetes_service_account_v1" "ecr_updater" {
 
   metadata {
     name      = "${var.prefix}-ecr-credential-updater"
-    namespace = kubernetes_namespace_v1.ecr_updater[0].metadata[0].name
+    namespace = local.namespace
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.rbac_scope == "cluster" || length(local.target_namespace_list) > 0
+      error_message = "rbac_scope = \"namespace\" needs target_namespaces: the Roles are made in those namespaces."
+    }
   }
 }
 
-# ClusterRole to allow creating/updating secrets across namespaces
+# ClusterRole to allow creating/updating secrets across namespaces (rbac_scope = "cluster")
 resource "kubernetes_cluster_role_v1" "ecr_updater" {
-  count = var.create_kubernetes_resources ? 1 : 0
+  count = local.cluster_rbac ? 1 : 0
 
   metadata {
     name = "${var.prefix}-ecr-credential-updater"
@@ -118,7 +135,7 @@ resource "kubernetes_cluster_role_v1" "ecr_updater" {
 
 # ClusterRoleBinding
 resource "kubernetes_cluster_role_binding_v1" "ecr_updater" {
-  count = var.create_kubernetes_resources ? 1 : 0
+  count = local.cluster_rbac ? 1 : 0
 
   metadata {
     name = "${var.prefix}-ecr-credential-updater"
@@ -133,10 +150,57 @@ resource "kubernetes_cluster_role_binding_v1" "ecr_updater" {
   subject {
     kind      = "ServiceAccount"
     name      = kubernetes_service_account_v1.ecr_updater[0].metadata[0].name
-    namespace = kubernetes_namespace_v1.ecr_updater[0].metadata[0].name
+    namespace = local.namespace
   }
 }
 
+
+# rbac_scope = "namespace": a Role in each target namespace instead of the ClusterRole.
+# It reads and updates only secret_name (kubectl apply gets the secret, then patches it).
+resource "kubernetes_role_v1" "ecr_updater" {
+  for_each = local.namespace_rbac ? toset(local.target_namespace_list) : toset([])
+
+  metadata {
+    name      = "${var.prefix}-ecr-credential-updater"
+    namespace = each.value
+  }
+
+  rule {
+    api_groups     = [""]
+    resources      = ["secrets"]
+    resource_names = [var.secret_name]
+    verbs          = ["get", "patch", "update"]
+  }
+
+  # The first run creates the secret. RBAC cannot narrow create to a name, so this
+  # allows creating secrets in the namespace, but not reading or changing any other.
+  rule {
+    api_groups = [""]
+    resources  = ["secrets"]
+    verbs      = ["create"]
+  }
+}
+
+resource "kubernetes_role_binding_v1" "ecr_updater" {
+  for_each = kubernetes_role_v1.ecr_updater
+
+  metadata {
+    name      = "${var.prefix}-ecr-credential-updater"
+    namespace = each.key
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = each.value.metadata[0].name
+  }
+
+  subject {
+    kind      = "ServiceAccount"
+    name      = kubernetes_service_account_v1.ecr_updater[0].metadata[0].name
+    namespace = local.namespace
+  }
+}
 
 # CronJob to refresh ECR credentials every 6 hours
 resource "kubernetes_cron_job_v1" "ecr_credential_refresh" {
@@ -144,7 +208,7 @@ resource "kubernetes_cron_job_v1" "ecr_credential_refresh" {
 
   metadata {
     name      = "${var.prefix}-ecr-credential-refresh"
-    namespace = kubernetes_namespace_v1.ecr_updater[0].metadata[0].name
+    namespace = local.namespace
   }
 
   spec {
@@ -285,7 +349,7 @@ resource "kubernetes_job_v1" "ecr_credential_bootstrap" {
 
   metadata {
     name      = "${var.prefix}-ecr-credential-bootstrap"
-    namespace = kubernetes_namespace_v1.ecr_updater[0].metadata[0].name
+    namespace = local.namespace
   }
 
   spec {
@@ -407,4 +471,12 @@ resource "kubernetes_job_v1" "ecr_credential_bootstrap" {
 
   # Jobs are immutable; let Terraform replace it when the script/config changes.
   wait_for_completion = var.bootstrap_job_wait_for_completion
+
+  # The provider waits only 1 minute for a Job by default, and this one routinely
+  # takes 55-60s (it pulls the updater image and refreshes every namespace), so
+  # applies failed with "not in complete state" even though the Job succeeded.
+  timeouts {
+    create = var.bootstrap_job_timeout
+    update = var.bootstrap_job_timeout
+  }
 }

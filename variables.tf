@@ -169,6 +169,12 @@ variable "bootstrap_job_wait_for_completion" {
   default     = false
 }
 
+variable "bootstrap_job_timeout" {
+  description = "How long Terraform waits for the bootstrap Job to complete (when bootstrap_job_wait_for_completion is true)"
+  type        = string
+  default     = "5m"
+}
+
 variable "bootstrap_job_ttl_seconds" {
   description = "TTL in seconds after which the finished bootstrap Job is automatically cleaned up"
   type        = number
@@ -194,3 +200,27 @@ variable "aws_secret_access_key" {
   default     = ""
   sensitive   = true
 }
+
+variable "create_namespace" {
+  description = "Whether to create kubernetes_namespace. Set false to run the updater in an existing namespace of that name, for example the application's own"
+  type        = bool
+  default     = true
+}
+
+variable "rbac_scope" {
+  description = "\"cluster\": a ClusterRole that can write secrets in every namespace (needed when target_namespaces is empty). \"namespace\": a Role in each of target_namespaces that can create the secret and read or update only secret_name; those namespaces must already exist"
+  type        = string
+  default     = "cluster"
+
+  validation {
+    condition     = contains(["cluster", "namespace"], var.rbac_scope)
+    error_message = "rbac_scope must be \"cluster\" or \"namespace\"."
+  }
+}
+
+variable "ecr_repository_arns" {
+  description = "ARNs of the ECR repositories the IAM user may pull from. Empty allows every repository in the account"
+  type        = list(string)
+  default     = []
+}
+
