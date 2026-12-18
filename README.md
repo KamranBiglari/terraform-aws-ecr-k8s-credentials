@@ -168,7 +168,7 @@ module "ecr_credentials" {
 
   # Schedule and pods
   cronjob_schedule                  = "0 */6 * * *"
-  cronjob_image                     = "kamranbiglari/ecr-k8s-updater:v0.2.3"
+  cronjob_image                     = "kamranbiglari/ecr-k8s-updater:v0.3.0"
   cronjob_image_pull_policy         = "IfNotPresent"
   cronjob_concurrency_policy        = "Forbid"
   cronjob_starting_deadline_seconds = 900
@@ -241,7 +241,7 @@ module "ecr_credentials" {
 | target_namespaces | Space-separated namespaces to update; empty discovers every namespace (cluster scope only) | `string` | `""` | no |
 | exclude_namespaces | Space-separated namespaces to skip | `string` | `"kube-public"` | no |
 | cronjob_schedule | Cron schedule of the refresh | `string` | `"0 */6 * * *"` | no |
-| cronjob_image | Image of the updater (aws CLI and kubectl) | `string` | `"kamranbiglari/ecr-k8s-updater:v0.2.3"` | no |
+| cronjob_image | Image of the updater (aws CLI and kubectl) | `string` | `"kamranbiglari/ecr-k8s-updater:v0.3.0"` | no |
 | cronjob_image_pull_policy | `Always`, `IfNotPresent` or `Never`; `Always` if you track a mutable tag | `string` | `"IfNotPresent"` | no |
 | cronjob_concurrency_policy | `Allow`, `Forbid` or `Replace` | `string` | `"Forbid"` | no |
 | cronjob_starting_deadline_seconds | How late a missed run may still start | `number` | `900` | no |
