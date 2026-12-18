@@ -1,4 +1,23 @@
 locals {
+  # Where the updater runs: the namespace this module creates, or an existing one.
+  namespace = var.create_namespace ? one(kubernetes_namespace_v1.ecr_updater[*].metadata[0].name) : var.kubernetes_namespace
+
+  target_namespace_list = compact(split(" ", var.target_namespaces))
+
+  # RBAC: one ClusterRole for every namespace, or one Role in each target namespace.
+  cluster_rbac   = var.create_kubernetes_resources && var.rbac_scope == "cluster"
+  namespace_rbac = var.create_kubernetes_resources && var.rbac_scope == "namespace"
+
+  # Pull actions; scoped to ecr_repository_arns when it is set.
+  ecr_pull_actions = [
+    "ecr:BatchCheckLayerAvailability",
+    "ecr:GetDownloadUrlForLayer",
+    "ecr:BatchGetImage",
+    "ecr:DescribeRepositories",
+    "ecr:DescribeImages",
+    "ecr:ListImages"
+  ]
+
   # Names of the secret keys (in kubernetes_secret_v1.aws_credentials) that are
   # injected into the updater containers as environment variables. Kept as a
   # list so the CronJob and the bootstrap Job can share a single dynamic block.

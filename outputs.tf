@@ -22,7 +22,7 @@ output "iam_secret_access_key" {
 
 output "kubernetes_namespace" {
   description = "Kubernetes namespace where ECR updater resources are deployed"
-  value       = var.create_kubernetes_resources ? kubernetes_namespace_v1.ecr_updater[0].metadata[0].name : null
+  value       = var.create_kubernetes_resources ? local.namespace : null
 }
 
 output "kubernetes_service_account" {
